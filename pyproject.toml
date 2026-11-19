@@ -20,17 +20,26 @@ readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICEN[CS]ES/*.txt"]
 keywords = [
-    "meshtastic",
-    "rest-api",
-    "fastapi",
-    "mesh",
-    "lora",
-    "mesh-network",
-    "off-grid",
-    "iot",
-    "http-server",
     "automation",
-    "python-meshtastic"
+    "fast-api",
+    "fastapi",
+    "http-server",
+    "iot",
+    "lora",
+    "lora-rest",
+    "mesh",
+    "mesh-network",
+    "meshtastic",
+    "meshtastic-bot",
+    "meshtastic-lora",
+    "meshtastic-python",
+    "meshtastic-rest",
+    "off-grid",
+    "off-grid-communication",
+    "rest",
+    "rest-api",
+    "restapi",
+    "restful"
 ]
 requires-python = ">=3.11"
 dependencies = [
@@ -139,6 +148,7 @@ include = [
     "src/restmesh",
     "README.md",
     "CONTRIBUTING.md",
+    "SECURITY.md",
     "CHANGELOG.md",
     "LICENSES/*.txt"
 ]

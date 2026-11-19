@@ -26,6 +26,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-19
+
+### Changed
+
+- Bump dependencies.
+
+### Fixed
+
+- Improve existing documentation wording.
+- Update keywords.
+
+### Added
+
+- Dockerfile and docker-compose.yml are now available. Every commit pushed to
+  `master` triggers an automatic build of the Docker image which is hosted
+  on GitHub. A new GitHub action file in the repo handles this.
+- Add SECURITY.md file.
+
 ## [0.6.0] - 2026-09-10
 
 ### Changed

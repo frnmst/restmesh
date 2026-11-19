@@ -433,6 +433,12 @@ text alerts, etc... At the moment restmesh is specific for simple texts but
 in the future it might support other types of data. Sending and receiving
 binary data may open up interesting possibilities.
 
+## Contributing, changelog and security
+
+- [CONTRIBUTING](./CONTRIBUTING.md)
+- [CHANGELOG](./CHANGELOG.md)
+- [SECURITY](./SECURITY.md)
+
 ## Consulting and custom integrations
 
 If you need help or custom endpoints and integrations, I'm available for

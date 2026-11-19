@@ -16,15 +16,24 @@ abstract: >-
   A stateless thread-safe REST API for Meshtastic. restmesh uses FastAPI as backend, and integrates endpoints for notification software such as Apprise. A set of minimal BBS-style commands is also available.
 version: 0.7.0
 keywords:
-  - meshtastic
-  - fastapi
-  - rest-api
-  - mesh
-  - lora
-  - mesh-network
-  - off-grid
-  - iot
-  - http-server
   - automation
-  - python-meshtastic"
+  - fast-api
+  - fastapi
+  - http-server
+  - iot
+  - lora
+  - lora-rest
+  - mesh
+  - mesh-network
+  - meshtastic
+  - meshtastic-bot
+  - meshtastic-lora
+  - meshtastic-python
+  - meshtastic-rest
+  - off-grid
+  - off-grid-communication
+  - rest
+  - rest-api
+  - restapi
+  - restful
 license: GPL-3.0+

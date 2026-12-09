@@ -7,6 +7,7 @@ import logging
 from contextvars import ContextVar
 from typing import Annotated, Literal
 
+import re2
 from fastapi import Path
 from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
 
@@ -62,6 +63,22 @@ def parse_and_validate_node(v: any) -> str | int:
     raise ValueError(
         f'Invalid node target structure: \'{v_str}\'. Provide a hex NodeId or a numeric NodeNum.'
     )
+
+
+def parse_and_validate_message_label(v: any) -> str:
+    r"""Validate message labels by checking for stray chars and reserved keywords."""
+    v_str: str = str(v).strip()
+
+    if v_str in ['all', '__labels__', '__all__']:
+        raise ValueError('Message label is a reserved keyword')
+    elif len(v_str) == 0:
+        raise ValueError('Message label cannot be empty')
+    elif re2.match(r'^[a-z0-9_]+$', v_str):
+        # Only lowercase labels are possible.
+        return v_str
+    else:
+        raise ValueError(
+            'Message label contains one or more invalid characters')
 
 
 NodeTarget = Annotated[
@@ -137,6 +154,35 @@ TextMessagePayload = Annotated[
         'UTF-8 text to the mesh. This API limits it to 200 bytes for safety, although [the default Meshtastic MTU is 237 bytes](https://buf.build/meshtastic/protobufs/docs/86640f20db7b9b5be42949d18e8d96ad10d47a68%3Ameshtastic#meshtastic.Constants)'
     )]
 
+SaveInCache = Annotated[
+    bool,
+    Field(
+        strict=True,
+        default=True,
+        description=
+        'If `True`, save messages to the Valkey cache. Sensitive message should have this value set to `False`. Deafults to `True`. This parameter is tied to the `!msg` BBS command'
+    )]
+
+CacheLabel = Annotated[
+    str,
+    BeforeValidator(parse_and_validate_message_label),
+    Field(
+        strict=True,
+        default='default',
+        description=
+        'Label used as namespace in Valkey. Defaults to `default`. Use `[a-z0-9_]+` (alphanumeric lowercase) and avoid reserved labels such as `all`. This parameter is tied to the `!msg` BBS command'
+    )]
+
+CacheTTLSeconds = Annotated[
+    int,
+    Field(
+        ge=0,
+        strict=True,
+        default=86400,
+        description=
+        'TTL seconds for Valkey cache before the message is evicted. Defaults to `86400`. This parameter is tied to the `!msg` BBS command'
+    )]
+
 WantAck = Annotated[
     bool,
     Field(
@@ -189,3 +235,7 @@ RegexSubst = Annotated[
         description=
         'Clean the text input using a regex pattern via the safer [google-re2 Python module](https://pypi.org/project/google-re2/) to avoid [catastrophic backtracking](https://www.regular-expressions.info/catastrophic.html). The standard `re` Python module is vulnerable to DoS'
     )]
+
+DbMOTDResponseStatus = Annotated[
+    Literal['retrieved', 'created', 'updated', 'deleted'],
+    Field(description='Operation status on the MOTD value')]

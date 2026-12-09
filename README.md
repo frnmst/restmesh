@@ -27,6 +27,7 @@ A stateless thread-safe REST API for Meshtastic.
   - [Contributing](#contributing)
   - [Responsible usage policy](#responsible-usage-policy)
   - [FAQ](#faq)
+  - [Contributing, changelog and security](#contributing-changelog-and-security)
   - [Consulting and custom integrations](#consulting-and-custom-integrations)
   - [License](#license)
   - [Git forge mirrors](#git-forge-mirrors)
@@ -290,17 +291,19 @@ curl -X 'POST' \
 
 ## BBS-Style commands
 
-Some very basic BBS commands are implemented. You have to send direct messages
+Some BBS commands are implemented. You have to send direct messages
 to the node connected to restmesh. Broadcast messages are ignored. All commands
-must start with `!` or `/` and are argument-less.
+must start with `!` or `/`.
 
 | Name | Command | Description |
 |------|---------|-------------|
 | show help | any string that is not a command | prints the help |
 | API  | `!api` or `/api` | shows API name, version and credits |
 | help | `!help` or `/help` | prints the help |
-| MOTD | `!motd` or `/motd` | shows the set Message Of The Day. This will be settable via the API in future restmesh releases |
-| ping | `!ping` or `/ping` | node replies with `pong` |
+| help | `!help:{cmd}` or `/help:{cmd}` | prints the help for the specific command |
+| MOTD | `!motd` or `/motd` | shows the set Message Of The Day |
+| messages | `!msg:{label}` or `/msg:{label}` | shows last sent messages via API, also filtered by labels |
+| ping | `!ping` or `/ping` | node replies with `pong` and some telemetry |
 
 ## Integrations
 

@@ -11,14 +11,17 @@ from typing import Any, Optional
 import meshtastic.serial_interface
 import re2 as re
 import uvicorn
-from fastapi import FastAPI, Request, status
+import valkey.asyncio as valkey_asyncio
+from fastapi import FastAPI, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, model_validator
 
-from . import data_types, http_exceptions, meshtastic
+from . import cache, data_types, http_exceptions, meshtastic
 from .__about__ import __version__
 
 MESHTASTIC_SERIAL_DEV: str = '/dev/ttyUSB0'
 MESSAGE_QUEUE_SIZE_BEFORE_HTTP_429: int = 10
+VALKEY_HOST: str = 'localhost'
+VALKEY_PORT: int = 6379
 
 logging.basicConfig(
     level=logging.INFO,
@@ -68,6 +71,12 @@ async def lifespan(app: FastAPI):
 
     # Main event loop.
     app.state.fastapi_loop = asyncio.get_running_loop()
+
+    # Cache.
+    # Avoid using raw bytes with decode_responses=True.
+    app.state.valkey_client = valkey_asyncio.Valkey(host='localhost',
+                                                    port=6379,
+                                                    decode_responses=True)
 
     reconnect_task = asyncio.create_task(
         meshtastic.meshtastic_reconnector(app))
@@ -127,6 +136,9 @@ def apply_regex_truncate_mtu(cls: Any, data: Any) -> Any:
 
 class CommonTextPayload(BaseModel):
     regex_subst: Optional[data_types.RegexSubst] = None
+    save_in_cache: data_types.SaveInCache = True
+    cache_label: data_types.CacheLabel = 'default'
+    cache_ttl_seconds: data_types.CacheTTLSeconds = 86400
 
     @model_validator(mode='before')
     @classmethod
@@ -166,6 +178,17 @@ class AppriseJsonNodeDirectPayload(AppriseCommonTextPayload):
     want_response: data_types.WantResponse = False
 
 
+class MotdPayload(BaseModel):
+    message: data_types.TextMessagePayload
+
+    @model_validator(mode='before')
+    @classmethod
+    def truncate_to_mtu(cls, data: Any) -> Any:
+        data['message'] = data_types.truncate_to_meshtastic_mtu(
+            data['message'])
+        return data
+
+
 # Response schemas.
 class MeshPacketDetails(BaseModel):
     id: int
@@ -183,6 +206,12 @@ class MeshActionResponse(BaseModel):
     routing_mode: data_types.MeshActionResponseRoutingMode
     packet: MeshPacketDetails = Field(description='Packet data from radios')
     on_response_callback_payload: dict[str, Any] | None = None
+    truncated: data_types.MeshActionResponseTruncated = False
+
+
+class DbMOTDResponse(BaseModel):
+    status: data_types.DbMOTDResponseStatus
+    message: str = Field(description='The MOTD')
     truncated: data_types.MeshActionResponseTruncated = False
 
 
@@ -206,7 +235,10 @@ async def send_text_to_channel(
         channel_index=channel_index,
         want_ack=payload.want_ack,
         want_response=False,
-        port_num=payload.port_num)
+        port_num=payload.port_num,
+        save_in_cache=payload.save_in_cache,
+        cache_label=payload.cache_label,
+        cache_ttl_seconds=payload.cache_ttl_seconds)
     return MeshActionResponse(status='success',
                               routing_mode='broadcast',
                               packet=MeshPacketDetails(**packet),
@@ -291,8 +323,122 @@ async def apprise_gateway_adapter_send_text_node(
                               truncated=is_truncated)
 
 
+@app.put(
+    '/api/v1/motd',
+    status_code=status.HTTP_200_OK,
+    summary='Set the Message Of The Day',
+    response_model=DbMOTDResponse,
+    responses={
+        status.HTTP_200_OK: {
+            'description': 'MOTD updated',
+            'content': {
+                'application/json': {
+                    'example': {
+                        'status': 'updated',
+                        'message': 'string',
+                        'truncated': False,
+                    }
+                }
+            },
+        },
+        status.HTTP_201_CREATED: {
+            'description': 'MOTD created',
+            'model': DbMOTDResponse,
+            'content': {
+                'application/json': {
+                    'example': {
+                        'status': 'created',
+                        'message': 'string',
+                        'truncated': False,
+                    }
+                }
+            },
+        },
+    },
+    tags=['Message Of The Day'],
+)
+async def set_motd(
+    payload: MotdPayload,
+    request: Request,
+    response: Response,
+) -> DbMOTDResponse:
+    """Set a fixed MOTD in the cache."""
+    is_truncated: bool = data_types.truncated_message.get()
+    data_types.truncated_message.set(False)
+
+    is_created: bool = await cache.valkey_set_motd(payload.message,
+                                                   is_truncated, app)
+    if is_created:
+        response.status_code = status.HTTP_201_CREATED
+
+    return DbMOTDResponse(status='created' if is_created else 'updated',
+                          message=payload.message,
+                          truncated=is_truncated)
+
+
+@app.get(
+    '/api/v1/motd',
+    status_code=status.HTTP_200_OK,
+    summary='Get the Message Of The Day',
+    response_model=DbMOTDResponse,
+    responses={
+        status.HTTP_200_OK: {
+            'description': 'MOTD retrieved',
+            'content': {
+                'application/json': {
+                    'example': {
+                        'status': 'retrieved',
+                        'message': 'string',
+                        'truncated': False,
+                    }
+                }
+            },
+        },
+        status.HTTP_404_NOT_FOUND: {
+            'description': 'No MOTD currently set',
+        },
+    },
+    tags=['Message Of The Day'],
+)
+async def get_motd(request: Request, ) -> DbMOTDResponse:
+    """Retrieve the current MOTD from the cache."""
+    message: str | None
+    is_truncated: bool
+    message, is_truncated = await cache.valkey_get_motd(app)
+
+    if message is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail='No MOTD currently set',
+        )
+
+    return DbMOTDResponse(
+        status='retrieved',
+        message=message,
+        truncated=is_truncated,
+    )
+
+
+@app.delete(
+    '/api/v1/motd',
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary='Delete the Message Of The Day',
+    responses={
+        status.HTTP_204_NO_CONTENT: {
+            'description': 'MOTD deleted or already unset',
+        },
+    },
+    tags=['Message Of The Day'],
+)
+async def remove_motd(request: Request) -> None:
+    """Remove the current MOTD from the cache."""
+    await cache.valkey_delete_motd(app)
+
+
 def cli(argv: list[str] | None = None):
     global MESHTASTIC_SERIAL_DEV
+    global VALKEY_HOST
+    global VALKEY_PORT
 
     parser = argparse.ArgumentParser(
         description='restmesh: stateless thread-safe REST API for Meshtastic')
@@ -317,10 +463,22 @@ def cli(argv: list[str] | None = None):
         help=
         f'path of the USB serial device radio (default: {MESHTASTIC_SERIAL_DEV})'
     )
+    parser.add_argument(
+        '--valkey-host',
+        type=str,
+        default=VALKEY_HOST,
+        help=f'host of the valkey server (default: {VALKEY_HOST})')
+    parser.add_argument(
+        '--valkey-port',
+        type=int,
+        default=VALKEY_PORT,
+        help=f'port of the valkey server (default: {VALKEY_PORT})')
 
     args = parser.parse_args(argv)
 
     MESHTASTIC_SERIAL_DEV = args.radio_serial_path
+    VALKEY_HOST = args.valkey_host
+    VALKEY_PORT = args.valkey_port
 
     logging.info(f'restmesh version {__version__}')
     uvicorn.run('restmesh.main:app',

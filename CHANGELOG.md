@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [Changelog](#changelog)
   - [\[Unreleased\]](#unreleased)
+  - [\[0.7.0\] - 2026-11-19](#070---2026-11-19)
   - [\[0.6.0\] - 2026-09-10](#060---2026-09-10)
   - [\[0.5.0\] - 2026-09-04](#050---2026-09-04)
   - [\[0.4.0\] - 2026-08-31](#040---2026-08-31)
@@ -31,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Bump dependencies.
+- Change repo keywords.
+- Add telemetry to ping-pong reply.
 
 ### Fixed
 
@@ -39,6 +42,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added new MOTD API CRUD endpoints.
+- Added cache support with Valkey.
+  - By default, save sent messages in the cache from the API for 24 hours.
+- Added BBS reply log level.
+- Added new BBS commands:
+  - MOTD
+  - help manual
+  - sent messages with labels
 - Dockerfile and docker-compose.yml are now available. Every commit pushed to
   `master` triggers an automatic build of the Docker image which is hosted
   on GitHub. A new GitHub action file in the repo handles this.

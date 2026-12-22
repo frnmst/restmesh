@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026-2026 Franco Masotti (See /README.md)
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+services:
+  restmesh:
+    image: ghcr.io/frnmst/restmesh:master
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: always
+    depends_on:
+      - valkey
+    devices:
+      # Pass the Meshtastic device on the left hand side. Keep `/dev/ttyUSB0`
+      # on the right.
+      # For example a LILYGO T-Deck Plus device can be mapped on
+      # `/dev/ttyACM0`.
+      - '/dev/ttyACM0:/dev/ttyUSB0'
+    ports:
+      # Keep port 8000 on the right.
+      - '0.0.0.0:8000:8000'
+    group_add:
+      # Pass the correct group that has access to modem devices.
+      # On Debian GNU/Linux it's `dialout` by default.
+      - 'dialout'
+
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - VALKEY_HOST=valkey
+      - VALKEY_PORT=6379
+
+      # The device must conincide with the right hand side modem device in
+      # the `devices` list defined earlier. Don't change unless necessary.
+      # - RADIO_SERIAL_PATH='/dev/ttyUSB0'
+
+  valkey:
+    image: valkey/valkey:latest
+    restart: always
+    hostname: valkey
+
+    # Persist data: optional.
+    volumes:
+      - ./valkey-admin-data:/data
+    command: valkey-server --save 60 1

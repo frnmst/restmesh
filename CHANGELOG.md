@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [Changelog](#changelog)
   - [\[Unreleased\]](#unreleased)
+  - [\[0.7.0\] - 2026-12-22](#070---2026-12-22)
   - [\[0.6.0\] - 2026-09-10](#060---2026-09-10)
   - [\[0.5.0\] - 2026-09-04](#050---2026-09-04)
   - [\[0.4.0\] - 2026-08-31](#040---2026-08-31)
@@ -25,6 +26,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!--TOC-->
 
 ## [Unreleased]
+
+## [0.7.0] - 2026-12-22
+
+### Changed
+
+- Bump dependencies.
+- Change repo keywords.
+- Add mesh signal telemetry to ping-pong reply.
+- Split code into more modules.
+
+### Fixed
+
+- Apprise now correctly supports regex substitution.
+- Improve existing documentation wording.
+- Update keywords.
+
+### Added
+
+- Added new MOTD API CRUD endpoints.
+- Added cache support with Valkey.
+  - By default, save sent messages in the cache from the API for 24 hours.
+- Added BBS reply log level.
+- Added new BBS commands:
+  - MOTD
+  - help manual
+  - sent messages with labels
+  - current date and time information
+- Use of environment file, variables and example dot env file.
+- Dockerfile and docker-compose.yml are now available. Every commit pushed to
+  `master` triggers an automatic build of the Docker image which is hosted
+  on GitHub. A new GitHub action file in the repo handles this.
+- Answer with pong on DM `test` string.
+- Add SECURITY.md file.
 
 ## [0.6.0] - 2026-09-10
 

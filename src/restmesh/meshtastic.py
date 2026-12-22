@@ -3,17 +3,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import asyncio
-import importlib
 import logging
 from typing import Any
 
 import meshtastic.serial_interface
+import re2
 from fastapi import FastAPI
 from google.protobuf.json_format import MessageToDict
 from meshtastic.mesh_interface import MeshInterface
+from meshtastic.protobuf import channel_pb2
 from pubsub import pub
 
-from . import http_exceptions
+from . import __about__, cache, data_types, exceptions, http_exceptions, utils
 
 MESHTASTIC_SERIAL_DEV_RECONNECTION_TIMEOUT_SEC: int = 5
 MESSAGE_QUEUE_TIMEOUT_BETWEEN_SENT_PACKETS_SEC: int = 3
@@ -28,25 +29,36 @@ class MessageQueueTask:
         )
 
 
-def reply_to_mesh_command(text_reply: str, app, destination_node: int):
+def reply_to_mesh_command(text_reply: str,
+                          app: FastAPI,
+                          destination_node: int,
+                          loglevel: str = ''):
     r"""Send a reply to a mesh-received command."""
     asyncio.run_coroutine_threadsafe(
-        meshtastic_send_text(app=app,
-                             text=text_reply,
-                             destination_id=destination_node,
-                             channel_index=0,
-                             want_ack=True,
-                             want_response=False,
-                             port_num=1), app.state.fastapi_loop)
+        meshtastic_send_text(
+            app=app,
+            text=utils.prepend_loglevel(text_reply, loglevel),
+            destination_id=destination_node,
+            channel_index=0,
+            want_ack=True,
+            want_response=False,
+            port_num=1,
+
+            # Avoid loops.
+            save_in_cache=False),
+        app.state.fastapi_loop)
 
 
-def onReceive(app, packet, interface):
+def onReceive(app: FastAPI, packet, interface):
     r"""pub-sub on receive callback."""
     logging.debug('packet received')
     payload_object: dict = packet.get('decoded', {})
     this_nodeinfo: dict = interface.getMyNodeInfo()
 
-    # Filter by texts.
+    # TODO: send to HTTP stream so any client can listen through the rest
+    # API.
+
+    # Text messages input only.
     if payload_object.get('portnum', '') == 'TEXT_MESSAGE_APP':
         # Filter by node connected to this computer.
         if packet.get('to', -1) == this_nodeinfo.get('num', -1):
@@ -54,34 +66,127 @@ def onReceive(app, packet, interface):
             text_message: str = payload_object.get('text', '').strip()
 
             destination_node: int = packet.get('from', -1)
-            match text_message:
-                case '!help' | '/help':
-                    commands: str = '\n'.join(
-                        ['!api', '!help', '!motd', '!ping'])
-                    reply_to_mesh_command(commands, app, destination_node)
-                case '!api' | '/api':
-                    software_name: str = 'restmesh'
-                    software_meta: dict = importlib.metadata.metadata(
-                        software_name)
-                    software_home: str = software_meta['Project-URL'].replace(
-                        ',', ':')
-                    software_version: str = software_meta['Version']
-                    software_summary: str = software_meta['Summary']
-                    final_string: str = '\n'.join([
-                        f'API: {software_name} {software_version}',
-                        software_summary, f'{software_home}'
-                    ])
-                    reply_to_mesh_command(final_string, app, destination_node)
-                case '!motd' | '/motd':
-                    reply_to_mesh_command('MOTD: not implemented', app,
-                                          destination_node)
-                case '!ping' | '/ping':
-                    reply_to_mesh_command('pong', app, destination_node)
-                case _:
-                    commands: str = '\n'.join(
-                        ['commands:', '!api', '!help', '!motd', '!ping'])
-                    reply_to_mesh_command(commands, app, destination_node)
-                    logging.info(f'unknown command: {text_message}')
+
+            # Simple commands.
+            if text_message in ['!help', '/help']:
+                commands: str = '\n'.join(utils.get_supported_commands())
+                loglevels: str = '\n'.join(utils.get_loglevels())
+                reply_to_mesh_command(
+                    f'!help:{{cmd}} for detail help\n{commands}\nlog levels:\n{loglevels}',
+                    app, destination_node, 'info')
+            elif re2.match(r'^[!/]help:.*', text_message):
+                help_match = re2.match(r'[!/]help:([\w]+)', text_message)
+                if help_match:
+                    # Force lowercase.
+                    help_command: str = help_match.group(1).lower()
+                    logging.info(f'matched help command: {help_command}')
+                    reply_to_mesh_command(
+                        utils.get_command_manual(help_command), app,
+                        destination_node, 'info')
+                else:
+                    reply_to_mesh_command('invalid help command', app,
+                                          destination_node, 'warning')
+            elif text_message in ['!api', '/api']:
+                software_name: str = 'restmesh'
+                final_string: str = '\n'.join([
+                    f'API: {software_name} {__about__.__version__}',
+                    __about__.__description__, __about__.__homepage__
+                ])
+                reply_to_mesh_command(final_string, app, destination_node,
+                                      'info')
+            elif text_message in ['!motd', '/motd']:
+                motd: str | None = None
+                future = asyncio.run_coroutine_threadsafe(
+                    cache.valkey_get_motd(app),
+                    app.state.fastapi_loop,
+                )
+                motd, _ = future.result(timeout=5.0)
+
+                logging.info(f'retrieved MOTD: {motd}')
+                if motd:
+                    reply_to_mesh_command(motd, app, destination_node)
+                else:
+                    reply_to_mesh_command('motd not set', app,
+                                          destination_node, 'warning')
+            elif text_message in ['!now', '/now']:
+                reply_to_mesh_command(utils.get_datetime_details(), app,
+                                      destination_node)
+            elif text_message in ['!ping', '/ping', 'test']:
+                reply_to_mesh_command(
+                    f'pong\n{utils.get_ping_telemetry(packet, payload_object)}',
+                    app, destination_node)
+            elif text_message in ['!msg', '/msg']:
+                valkey_available: bool = True
+                if valkey_available:
+                    final_string = ['msg labels syntax:', '!msg:{label}']
+                    public_labels: list[str]
+                    future = asyncio.run_coroutine_threadsafe(
+                        cache.valkey_get_public_labels(),
+                        app.state.fastapi_loop,
+                    )
+                    public_labels = future.result(timeout=5.0)
+
+                    if public_labels:
+                        final_string += ['']
+                        final_string += public_labels
+                    else:
+                        final_string += ['no labels available']
+                    labels: str = '\n'.join(final_string)
+
+                    reply_to_mesh_command(labels, app, destination_node,
+                                          'info')
+                else:
+                    reply_to_mesh_command('service unavailable', app,
+                                          destination_node, 'warning')
+            elif re2.match(r'^[!/]msg:.*', text_message):
+                msg_match = re2.match(r'[!/]msg:([\w]+)', text_message)
+                if msg_match:
+                    # Force lowercase.
+                    msg_label: str = msg_match.group(1).lower()
+
+                    logging.info(f'matched message label: {msg_label}')
+
+                    messages: list[tuple[str]]
+                    future = asyncio.run_coroutine_threadsafe(
+                        cache.valkey_get_messages(msg_label, app=app),
+                        app.state.fastapi_loop,
+                    )
+                    messages = future.result(timeout=5.0)
+
+                    logging.info(f'total messages: {len(messages)}')
+
+                    if messages:
+                        # FIXME: this might overwhelm the queue!
+                        # FIXME: the queue should be done with valkey instead,
+                        # using a time weighed queue.
+                        [
+                            reply_to_mesh_command('\n'.join([m[0], m[1]]), app,
+                                                  destination_node)
+                            for m in messages
+                        ]
+
+                        logging.info(messages)
+                    else:
+                        reply_to_mesh_command('no messages for this label',
+                                              app, destination_node, 'info')
+                else:
+                    reply_to_mesh_command('invalid message label', app,
+                                          destination_node, 'warning')
+            elif text_message in ['!rem', '/rem']:
+                reply_to_mesh_command('reminder alarm not implemented', app,
+                                      destination_node)
+            else:
+                commands: str = '\n'.join(
+                    ['cmds start with ! or /', '!help:{cmd} for detail help'] +
+                    utils.get_supported_commands())
+                reply_to_mesh_command(commands, app, destination_node,
+                                      'warning')
+                logging.info(f'unknown command: {text_message}')
+
+        else:
+            logging.debug(f'text packet broadcasted: {packet}')
+            text_message: str = payload_object.get('text', '').strip()
+            logging.debug(text_message)
 
 
 async def meshtastic_packet_worker(app: FastAPI):
@@ -149,7 +254,7 @@ async def meshtastic_packet_worker(app: FastAPI):
                 channelIndex=p['channel_index'],
                 portNum=p['port_num'],
                 onResponse=handle_on_response)
-            # onResponse -- A closure of the form funct(packet), that will be
+            # onResponse: a closure of the form funct(packet), that will be
             # called when a response packet arrives (or the transaction
             # is NAKed due to non receipt)
 
@@ -256,9 +361,18 @@ async def meshtastic_reconnector(app: FastAPI):
 
 
 async def meshtastic_send_text(
-        app: FastAPI, text: str, destination_id: int | str, channel_index: int,
-        want_ack: bool, want_response: bool,
-        port_num: int) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    app: FastAPI,
+    text: str,
+    destination_id: int | str,
+    channel_index: int,
+    want_ack: bool,
+    want_response: bool,
+    port_num: int,
+    save_in_cache: bool = True,
+    cache_label: str = 'default',
+    cache_ttl_seconds: int = 86400
+) -> tuple[dict[str, Any], dict[str, Any] | None,
+           data_types.MeshActionResponseStatus, str, data_types.SavedInCache]:
     """Interface with Python Meshtastic interface.sendText() method."""
     if (not hasattr(app.state, 'radio')
             or not getattr(app.state, 'radio', None)):
@@ -277,16 +391,79 @@ async def meshtastic_send_text(
     }
     task = MessageQueueTask(params)
     await app.state.packet_queue.put(task)
+    status: data_types.MeshActionResponseStatus = 'success'
+    extra_error: str = ''
 
     try:
         sent_packet, callback_data = await task.future
-        return sent_packet, callback_data
     except MeshInterface.MeshInterfaceError as e:
         logging.error(f'Meshtastic protocol error: {e}')
         raise http_exceptions.RADIO_PROTOCOL_ERROR_503
     except Exception as e:
         logging.error(f'Local USB/Serial communication or other failure: {e}')
         raise http_exceptions.RADIO_USB_OR_SERIAL_FAILURE_503
+
+    try:
+        # Only store messages on success, if set to save and if valkey is
+        # available.
+        if save_in_cache:
+            await cache.valkey_add_sent_message(
+                text,
+                cache_label=cache_label,
+                cache_ttl_seconds=cache_ttl_seconds,
+                app=app)
+    except exceptions.ValkeyCacheUnavailable as e:
+        logging.error(f'Valkey cache error: {e}')
+        extra_error = 'Queued but Valkey cache unavailable'
+        status = 'partial'
+    except Exception as e:
+        logging.error(f'Unexpected error saving to cache: {e}')
+        extra_error = f'Queued but failed to save message to Valkey Cache {e}'
+        status = 'partial'
+
+    saved_in_cache: bool = False
+    if save_in_cache and status == 'success':
+        saved_in_cache = True
+
+    return sent_packet, callback_data, status, extra_error, saved_in_cache
+
+
+async def meshtastic_get_channels(app: FastAPI) -> list[dict[int, str, str]]:
+    if app.state.radio is None:
+        logging.error('Radio unavailable')
+        raise http_exceptions.RADIO_UNAVAILABLE_503
+
+    node: meshtastic.node.Node = app.state.radio.localNode
+    if node is None:
+        logging.error('Radio stored information issue: no localNode')
+        raise http_exceptions.RADIO_INFORMATION_ERROR_503
+
+    channels: list = []
+    primary_exists: bool = False
+    try:
+        for c in node.channels:
+            role: str = channel_pb2.Channel.Role.Name(c.role)
+
+            # Don't show disabled channels.
+            if role != 'DISABLED':
+                channels.append({
+                    'index':
+                    getattr(c, 'index', -1),
+                    'role':
+                    role.lower(),
+                    'name':
+                    getattr(c.settings, 'name', 'undefined')
+                })
+
+                if role.lower() == 'primary':
+                    primary_exists = True
+        if not primary_exists:
+            raise ValueError('No primary channel defined')
+    except Exception as e:
+        logging.error(f'Radio stored information issue: {e}')
+        raise http_exceptions.RADIO_INFORMATION_ERROR_503
+
+    return channels
 
 
 if __name__ == '__main__':

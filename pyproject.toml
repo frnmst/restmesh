@@ -8,36 +8,50 @@ build-backend = "hatchling.build"
 
 [project]
 name = "restmesh"
-version = "0.6.0"
+dynamic = ["version"]
 authors = [
     { name = "Franco Masotti", email = "franco.masotti@tutanota.com" },
 ]
 maintainers = [
     { name = "Franco Masotti", email = "franco.masotti@tutanota.com" },
 ]
+
+# Remember to update this in ./src/restmesh/__about__.py
 description = "A stateless thread-safe REST API for Meshtastic"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICEN[CS]ES/*.txt"]
 keywords = [
-    "meshtastic",
-    "rest-api",
-    "fastapi",
-    "mesh",
-    "lora",
-    "mesh-network",
-    "off-grid",
-    "iot",
-    "http-server",
     "automation",
-    "python-meshtastic"
+    "fast-api",
+    "fastapi",
+    "http-server",
+    "iot",
+    "lora",
+    "lora-rest",
+    "mesh",
+    "mesh-network",
+    "meshtastic",
+    "meshtastic-bot",
+    "meshtastic-lora",
+    "meshtastic-python",
+    "meshtastic-rest",
+    "off-grid",
+    "off-grid-communication",
+    "rest",
+    "rest-api",
+    "restapi",
+    "restful"
 ]
 requires-python = ">=3.11"
 dependencies = [
     "meshtastic>=2.7,<2.8",
     "fastapi>=0,<1",
     "uvicorn>=0,<1",
-    "google-re2>=1,<2"
+    "google-re2>=1,<2",
+    "valkey[libvalkey]>=6,<7",
+    "pydantic-settings>=2,<3",
+    "APScheduler>=3,<4"
 ]
 classifiers = [
     # How mature is this project? Common values are
@@ -70,11 +84,12 @@ classifiers = [
 ]
 
 [project.urls]
+# Remember to update this in /.src/restmesh/__about__.py.
 Homepage = "https://github.com/frnmst/restmesh"
 Documentation = "https://github.com/frnmst/restmesh"
 Repository = "https://github.com/frnmst/restmesh.git"
 Issues = "https://github.com/frnmst/restmesh/issues"
-Changelog = "https://github.com/frnmst/restmesh/CHANGELOG.md"
+Changelog = "https://github.com/frnmst/restmesh/blob/master/CHANGELOG.md"
 Funding = "https://github.com/frnmst/restmesh#support-this-project"
 
 [dependency-groups]
@@ -82,7 +97,9 @@ Funding = "https://github.com/frnmst/restmesh#support-this-project"
 test = [
     "pytest>=9,<10",
     "httpx2>=2,<3",
-    "fastapi-cli[standard]>=0,<1"
+    "fastapi-cli[standard]>=0,<1",
+    "fakeredis[valkey]>=2,<3",
+    "pytest-asyncio>=1,<2"
 ]
 
 [project.optional-dependencies]
@@ -92,8 +109,10 @@ dev = [
 
     # Unit tests.
     "pytest>=9,<10",
+    "pytest-asyncio>=1,<2",
     "httpx2>=2,<3",
     "tox>=4,<5",
+    "fakeredis[valkey]>=2,<3",
 
     # Standard development.
     "fastapi-cli[standard]>=0,<1",
@@ -125,8 +144,15 @@ commands = [["pytest", "{posargs}"]]
 minversion = "9.0"
 addopts = ["-ra", "-v", "--capture=no"]
 
+# plugin.py:306: PytestDeprecationWarning: The configuration option
+# "asyncio_default_fixture_loop_scope" is unset.
+asyncio_default_fixture_loop_scope = "function"
+
 [tool.fastapi]
 entrypoint = "restmesh.main:app"
+
+[tool.hatch.version]
+path = "src/restmesh/__about__.py"
 
 # Contributing is required in the source dist. See:
 # https://www.pyopensci.org/python-package-guide/package-structure-code/python-package-distribution-files-sdist-wheel.html#what-is-a-source-distribution-sdist
@@ -136,6 +162,7 @@ include = [
     "src/restmesh",
     "README.md",
     "CONTRIBUTING.md",
+    "SECURITY.md",
     "CHANGELOG.md",
     "LICENSES/*.txt"
 ]

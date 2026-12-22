@@ -27,6 +27,7 @@ A stateless thread-safe REST API for Meshtastic.
   - [Contributing](#contributing)
   - [Responsible usage policy](#responsible-usage-policy)
   - [FAQ](#faq)
+  - [Contributing, changelog and security](#contributing-changelog-and-security)
   - [Consulting and custom integrations](#consulting-and-custom-integrations)
   - [License](#license)
   - [Git forge mirrors](#git-forge-mirrors)
@@ -49,7 +50,9 @@ Send messages on Meshtastic using a standard REST API:
 - very simple to integrate in other projects:
   [Apprise](https://appriseit.com/) is [already available](#apprise)
 - aims to have 100% unit test coverage
-- doesn't use a database, it merely acts as a gateway
+- uses an in memory database, Valkey, just for temporary fast storage; no
+  SQL is used
+- acts as a gateway and [basic BBS with useful mesh commands](#bbs-style-commands)
 - no MQTT, WiFI, bluetooth: just plug in the radio via USB, set it as
   `CLIENT_MUTE` and enjoy
 
@@ -108,7 +111,33 @@ post.
 
 ## Quickstart
 
-### One minute setup
+There are multiple ways to build and run restmesh. Using docker compose
+is the fastest and simplest method.
+
+### docker compose
+
+1. your user must have access to the modem. For example on Debian you have
+   to add your user to the `dialout` group (see [Modem device](#modem-device)):
+
+   ```shell
+   sudo usermod -aG dialout ${USER}
+   ```
+
+2. use the [docker compose file](./docker-compose.yml) to pull the image
+   from GitHub and run it:
+
+   ```shell
+   docker compose up --remove-orphans
+   ```
+
+   You can change the radio modem device path, listening ports, etc.
+
+3. connect to the [/docs](http://127.0.0.1:8000/docs) page using a browser
+
+> [!NOTE]
+> You can also build the Docker image yourself.
+
+### Manual one minute setup
 
 > [!WARNING]
 > Although you can install restmesh normally like any other Python package
@@ -124,7 +153,7 @@ post.
    ```
 
 3. your user must have access to the modem. For example on Debian you have
-   to add your user to the `dialout` group
+   to add your user to the `dialout` group (see [Modem device](#modem-device)):
 
    ```shell
    sudo usermod -aG dialout ${USER}
@@ -155,12 +184,7 @@ post.
    WantedBy=multi-user.target
    ```
 
-> [!IMPORTANT]
-> The modem device may be different that the default one, `/dev/ttyUSB0`.
-> Check new devices with `dmesg`. In some cases it might be `/dev/ttyACM0`
-> instead. Naming depdends from different loaded kernel modules.
-
-### Safe install
+### Manual safe install
 
 > [!IMPORTANT]
 > This prevents most attacks against this package. Checksums are signed with my
@@ -192,10 +216,30 @@ post.
 
 4. follow the post-installation instructions from the one minute setup
 
-### CLI help
+### Modem device
+
+> [!IMPORTANT]
+> The modem device may be different that the default one, `/dev/ttyUSB0`.
+> Check new devices with `dmesg`. In some cases it might be `/dev/ttyACM0`
+> instead. Naming depdends from different loaded kernel modules.
+
+### Valkey server
+
+restmesh needs [Valkey](https://valkey.io/) for some operations. The docker
+compose file has a valkey service already configured. If you use restmesh as a
+PyPI package, you need to run a Valkey instance separately or you won't be able
+to use some BBS commands, and more core features in the future. Valkey is the
+in-memory stateful component of restmesh, since restmesh doesn't use any
+database.
+
+### Running
+
+#### CLI help
 
 ```
-usage: restmesh [-h] [--version] [--host HOST] [--port PORT] [--radio-serial-path RADIO_SERIAL_PATH]
+usage: restmesh [-h] [--version] [--host HOST] [--port PORT]
+                [--radio-serial-path RADIO_SERIAL_PATH] [--valkey-host VALKEY_HOST]
+                [--valkey-port VALKEY_PORT]
 
 restmesh: stateless thread-safe REST API for Meshtastic
 
@@ -206,9 +250,11 @@ options:
   --port PORT           server listening port (default: 8000)
   --radio-serial-path RADIO_SERIAL_PATH
                         path of the USB serial device radio (default: /dev/ttyUSB0)
+  --valkey-host VALKEY_HOST
+                        host of the valkey server (default: localhost)
+  --valkey-port VALKEY_PORT
+                        port of the valkey server (default: 6379)
 ```
-
-### Running
 
 #### Defaults
 
@@ -261,17 +307,20 @@ curl -X 'POST' \
 
 ## BBS-Style commands
 
-Some very basic BBS commands are implemented. You have to send direct messages
+Some BBS commands are implemented. You have to send direct messages
 to the node connected to restmesh. Broadcast messages are ignored. All commands
-must start with `!` or `/` and are argument-less.
+must start with `!` or `/`, except for `test`.
 
-| Name | Command | Description |
-|------|---------|-------------|
-| show help | any string that is not a command | prints the help |
+| Name | Command syntax | Description |
+|------|----------------|-------------|
+| help | any string that is not a command | similar to `!help` |
 | API  | `!api` or `/api` | shows API name, version and credits |
+| now  | `!now` or `/now` | show current date, time and related info |
 | help | `!help` or `/help` | prints the help |
-| MOTD | `!motd` or `/motd` | shows the set Message Of The Day. This will be settable via the API in future restmesh releases |
-| ping | `!ping` or `/ping` | node replies with `pong` |
+| help | `!help:{cmd}` or `/help:{cmd}` | prints the help for the specific command |
+| MOTD | `!motd` or `/motd` | shows the set Message Of The Day |
+| messages | `!msg:{label}` or `/msg:{label}` | shows last sent messages via API, also filtered by labels |
+| ping | `!ping`, `/ping`, `test` | node replies with `pong` and some telemetry |
 
 ## Integrations
 
@@ -308,7 +357,9 @@ the decimal integer representation of the node id, without prepending the
 
 ```shell
 apprise -b 'My message here' "json://localhost:8000/api/v1/integrations/apprise/nodes/!0a1b2c3d/messages"
+```
 
+```shell
 apprise -b 'My message here' "json://localhost:8000/api/v1/integrations/apprise/nodes/169552957/messages"
 ```
 
@@ -316,9 +367,32 @@ With parameters:
 
 ```shell
 apprise -b 'Hello world!' "json://localhost:8000/api/v1/integrations/apprise/nodes/!0a1b2c3d/messages?:want_response=false&want_ack=true&:port_num=1"
+```
 
+```shell
 apprise -b 'Hello world!' "json://localhost:8000/api/v1/integrations/apprise/nodes/169552957/messages?:want_response=false&want_ack=true&:port_num=1"
 ```
+
+#### Special features
+
+Sometimes, when relaying RSS or Atom feeds, you might have to clean up the strings for example by collapsing multiple consecutive spaces into a single one.
+
+Apprise via the CLI doesn't support this useful feature directly via the
+simplest regex. As a workaround you can use something like:
+
+```shell
+apprise -D -b 'Hello      world!' "json://localhost:8000/api/v1/integrations/apprise/channels/0/messages?:re_pattern=(\s)\s+&:re_subst=%5C1"
+```
+
+instead of simply:
+
+```shell
+apprise -D -b 'Hello      world!' "json://localhost:8000/api/v1/integrations/apprise/channels/0/messages?:re_pattern=\\s+&:re_subst=%20"
+```
+
+See also
+[this line of code](https://github.com/caronc/apprise/blob/4e9b0b4778033d23a9c9dc86c59d4f6bfa3b5569/apprise/utils/parse.py#L679)
+for the reason.
 
 ## REST API
 
@@ -368,7 +442,8 @@ served as [http://127.0.0.1:8000/](http://127.0.0.1:8000/)
 
 ### Does restmesh manage incoming messages?
 
-Not yet, but something will be implemented.
+Yes, restmesh replies to some BBS-style commands.
+[See the relevant section](#bbs-style-commands).
 
 ### Does restmesh support multiple radios at the same time?
 
@@ -398,10 +473,16 @@ false.
 
 ### Does restmesh support sending other types of data?
 
-According to the official Meshtastic Python API, you can send binary, position,
-text alerts, etc... At the moment restmesh is specific for simple texts but
-in the future it might support other types of data. Sending and receiving
-binary data may open up interesting possibilities.
+According to the official Meshtastic Python API, you can send binary data,
+positions, text alerts, etc... At the moment restmesh is specific for simple
+texts but in the future it might support other types of data. Sending and
+receiving binary data may open up interesting possibilities.
+
+## Contributing, changelog and security
+
+- [CONTRIBUTING](./CONTRIBUTING.md)
+- [CHANGELOG](./CHANGELOG.md)
+- [SECURITY](./SECURITY.md)
 
 ## Consulting and custom integrations
 

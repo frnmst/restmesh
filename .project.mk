@@ -49,3 +49,6 @@ serve-prod-global:
 	$(VENV_ACTIVATE) \
 		&& restmesh --host 0.0.0.0 --port 8000; \
 		$(VENV_DEACTIVATE)
+
+docker-build:
+	docker-compose -f docker-compose.yml -f docker-compose.dev.yml build
